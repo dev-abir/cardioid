@@ -1,0 +1,111 @@
+#include <SFML/Graphics.hpp>
+#include <cmath>
+#include <iostream>
+#include <vector>
+
+// Vertex shader
+const std::string vertexShader = R"(
+    #version 330 core
+    in vec4 position;
+    in vec2 texCoord;
+
+    uniform vec2 u_mid;
+    uniform float u_radius;
+    uniform float u_time;
+    uniform vec2 u_window;
+
+    out vec3 v_color;
+
+    void main() {
+        float angle = texCoord.x;
+        float which = texCoord.y;
+
+        // factor evolves with time (like your factor += FACTOR_UPDATE)
+        // float factor = 1.0 + u_time * 0.03;
+        float factor = u_time / 10;
+
+        float usedAngle = (which < 0.5) ? angle : (angle * factor);
+        vec2 pos = u_mid + u_radius * vec2(cos(usedAngle), sin(usedAngle));
+
+        // normalized device coords
+        vec2 ndc = (pos / u_window) * 2.0 - 1.0;
+        ndc.y = -ndc.y;
+        gl_Position = vec4(ndc, 0.0, 1.0);
+
+        // color from sine waves, phase shifted
+        float r = (sin(factor) + 1.0) * 0.5;
+        float g = (sin(factor + 3.14159) + 1.0) * 0.5;
+        float b = (sin(factor + 1.5708) + 1.0) * 0.5;
+        v_color = vec3(r, g, b);
+    }
+)";
+
+// Fragment shader
+const std::string fragmentShader = R"(
+    #version 330 core
+    in vec3 v_color;
+    out vec4 FragColor;
+    void main() {
+        FragColor = vec4(v_color, 1.0);
+    }
+)";
+
+int main() {
+    const unsigned int WINDOW_W = 800;
+    const unsigned int WINDOW_H = 800;
+    const int NUM_POINTS = 300;  // can go high, GPU handles it
+    const float TWO_PI = 2.0f * M_PI;
+    const float CIRCLE_RADIUS = 300.f;
+
+    sf::ContextSettings settings;
+    settings.antiAliasingLevel = 8;
+
+    sf::RenderWindow window(sf::VideoMode({WINDOW_W, WINDOW_H}),
+                            "Cardioid shader (GPU factor+color)",
+                            sf::Style::Default, sf::State::Windowed, settings);
+    window.setVerticalSyncEnabled(true);
+
+    // Vertex array: two verts per line segment
+    sf::VertexArray va(sf::PrimitiveType::Lines, NUM_POINTS * 2);
+    float update = TWO_PI / float(NUM_POINTS);
+    float angle = 0.1f;
+    int idx = 0;
+    for (int i = 0; i < NUM_POINTS; ++i) {
+        va[idx + 0].position = sf::Vector2f(0.f, 0.f);
+        va[idx + 0].texCoords = sf::Vector2f(angle, 0.f);  // pt0
+        va[idx + 1].position = sf::Vector2f(0.f, 0.f);
+        va[idx + 1].texCoords = sf::Vector2f(angle, 1.f);  // pt1
+        angle += update;
+        idx += 2;
+    }
+
+    sf::Shader shader;
+    if (!shader.loadFromMemory(vertexShader, fragmentShader)) {
+        std::cerr << "Shader compilation failed\n";
+        return -1;
+    }
+
+    shader.setUniform("u_mid", sf::Vector2f(WINDOW_W * 0.5f, WINDOW_H * 0.5f));
+    shader.setUniform("u_radius", CIRCLE_RADIUS);
+    shader.setUniform("u_window",
+                      sf::Vector2f(float(WINDOW_W), float(WINDOW_H)));
+
+    sf::Clock clock;
+
+    while (window.isOpen()) {
+        while (auto event = window.pollEvent()) {
+            if (event->is<sf::Event::Closed>()) window.close();
+        }
+
+        float t = clock.getElapsedTime().asSeconds();
+        shader.setUniform("u_time", t);
+
+        window.clear(sf::Color::Black);
+
+        sf::RenderStates states;
+        states.shader = &shader;
+        window.draw(va, states);
+
+        window.display();
+    }
+}
